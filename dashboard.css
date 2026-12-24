@@ -1,0 +1,315 @@
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  background-color: white;
+  min-height: 100vh;
+}
+
+/* NAVBAR — INTACTA */
+.navbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100%;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+  padding: 25px 40px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+  z-index: 1000;
+}
+
+.logo { font-size: 1.8em; font-weight: bold; }
+
+.user-info {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+}
+
+.logout-btn {
+  padding: 10px 20px;
+  background: rgba(255,255,255,0.2);
+  border: 1px solid rgba(255,255,255,0.4);
+  color: white;
+  border-radius: 8px;
+  cursor: pointer;
+  font-weight: bold;
+}
+
+[hidden] { display: none !important; }
+
+button, input { font-family: inherit; }
+
+.main-content {
+  padding: 130px 32px 90px;
+  max-width: 1560px;
+  margin: 0 auto;
+}
+
+.status {
+  margin-bottom: 20px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: #f3effa;
+  color: #444;
+  text-align: center;
+}
+
+.board {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 48px;
+}
+
+.column { min-width: 0; }
+
+.column h2 {
+  margin-bottom: 18px;
+  padding-left: var(--gutter);
+  text-align: center;
+  font-size: 1.35em;
+  color: #333;
+}
+
+/* === CHAVE À ESQUERDA DOS NÚMEROS === */
+.board {
+  --label: 128px;
+  --brace: 18px;
+  --gutter: calc(var(--label) + var(--brace));
+}
+
+.focus-group {
+  display: grid;
+  grid-template-columns: var(--label) var(--brace) minmax(0, 1fr);
+}
+
+.focus-text {
+  align-self: center;
+  padding-right: 10px;
+  font-size: 1.3em;
+  font-weight: bold;
+  color: black;
+  white-space: nowrap;
+  text-align: right;
+}
+
+.brace {
+  border: 2px dashed #764ba2;
+  border-right: none;
+  border-radius: 8px 0 0 8px;
+}
+
+.other-items, .add-btn, .done-goals { margin-left: var(--gutter); }
+
+.headers, .task {
+  display: grid;
+  grid-template-columns: 60px minmax(0, 1fr) 64px;
+  align-items: center;
+  gap: 6px;
+}
+
+.headers {
+  margin: 0 0 10px var(--gutter);
+  font-weight: bold;
+  color: #444;
+  text-align: center;
+}
+
+.headers div:first-child { font-size: 0.8em; }
+.task-number { text-align: center; }
+
+.focus-items .item + .item, .other-items .item { margin-top: 12px; }
+
+.item input[data-id] {
+  width: 100%;
+  min-width: 0;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid #ccc;
+  font-size: 1em;
+}
+
+.item input::placeholder { color: #767676; }
+
+.item input[data-id]:focus {
+  outline: 2px solid #764ba2;
+  outline-offset: -1px;
+}
+
+.actions { display: flex; align-items: center; }
+
+.drag-handle, .check-btn {
+  width: 32px;
+  height: 36px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: black;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.drag-handle { cursor: grab; user-select: none; touch-action: none; }
+.drag-handle:hover, .check-btn:hover { background: #f3effa; }
+.dragging { opacity: 0.5; }
+
+.drag-over {
+  outline: 2px dashed #764ba2;
+  border-radius: 8px;
+}
+
+.add-btn {
+  display: block;
+  margin-top: 15px;
+  width: calc(100% - var(--gutter));
+  padding: 14px;
+  border-radius: 10px;
+  font-size: 1.2em;
+  font-weight: bold;
+  border: 2px dashed #764ba2;
+  background: white;
+  color: black;
+  cursor: pointer;
+}
+
+/* === PROGRESSO E SUBOBJETIVOS === */
+.goal-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 70px 0 66px;
+  min-height: 28px;
+}
+
+.toggle-btn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: #764ba2;
+  font-size: 18px;
+  cursor: pointer;
+}
+
+.progress {
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: #e8e3f0;
+  overflow: hidden;
+}
+
+.progress-fill {
+  height: 100%;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+}
+
+.progress-text { font-size: 0.85em; color: #555; white-space: nowrap; }
+.progress-text strong { color: #333; }
+
+.split-btn, .add-sub-btn, .link-btn, .done-toggle {
+  padding: 6px 4px;
+  border: none;
+  background: none;
+  color: #764ba2;
+  font-size: 0.9em;
+  cursor: pointer;
+}
+
+.split-btn:hover, .add-sub-btn:hover, .link-btn:hover, .done-toggle:hover { text-decoration: underline; }
+
+.subs {
+  margin: 6px 0 4px 79px;
+  padding-left: 14px;
+  border-left: 2px solid #e8e3f0;
+}
+
+.focus-items .sub + .sub, .other-items .sub { margin-top: 6px; }
+
+.sub {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 64px;
+  align-items: center;
+  gap: 6px;
+}
+
+.sub input[data-id] { padding: 9px 12px; font-size: 0.95em; }
+.sub.done input[data-id] { color: #6b6b6b; text-decoration: line-through; }
+.sub-check { width: 18px; height: 18px; accent-color: #764ba2; cursor: pointer; }
+
+.done-goals { margin-top: 20px; }
+
+.done-goal {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 4px;
+  border-top: 1px solid #eee;
+  color: #555;
+}
+
+.done-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.done-date { font-size: 0.85em; }
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 18px;
+  border-radius: 10px;
+  background: #333;
+  color: white;
+  white-space: nowrap;
+  z-index: 1000;
+}
+
+.undo-btn, .status-btn {
+  border: none;
+  background: none;
+  color: #764ba2;
+  font-size: 1em;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.undo-btn { color: #c9b6f2; }
+.status-btn { margin-left: 10px; text-decoration: underline; }
+
+/* === TELAS MENORES === */
+@media (max-width: 1100px) {
+  .board { grid-template-columns: minmax(0, 700px); justify-content: center; }
+  .tasks-column { order: -1; }
+}
+
+@media (max-width: 640px) {
+  .navbar { padding: 14px 16px; }
+  .logo { font-size: 1.2em; }
+  .user-info { gap: 10px; font-size: 0.9em; }
+  #userEmail { display: none; }
+  .logout-btn { padding: 8px 12px; }
+
+  .main-content { padding: 90px 12px 90px; }
+  .board { --label: 0px; --brace: 10px; }
+  .column h2 { padding-left: 0; }
+  .headers { display: none; }
+  .focus-text {
+    grid-column: 1 / -1;
+    padding: 0 0 6px;
+    font-size: 1.05em;
+    text-align: left;
+  }
+  .brace { grid-column: 2; }
+  .task { grid-template-columns: 26px minmax(0, 1fr) 64px; gap: 4px; }
+  .item input[data-id] { padding: 12px 10px; font-size: 16px; }
+  .goal-meta { margin: 4px 0 0 28px; }
+  .subs { margin-left: 34px; padding-left: 8px; }
+}
