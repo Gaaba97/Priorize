@@ -6,7 +6,7 @@
   <title>Priorize - Dashboard</title>
   <link rel="icon" href="Favicon.ico" type="image/x-icon">
 
-  <link rel="stylesheet" href="dashboard.css?v=2">
+  <link rel="stylesheet" href="dashboard.css?v=3">
 </head>
 
 <body>
@@ -22,6 +22,11 @@
 
 <main class="main-content">
   <div class="status" id="status" role="status" hidden></div>
+
+  <nav class="views" id="views" aria-label="Telas" hidden>
+    <a id="listTab" href="#">Lista</a>
+    <a id="historyTab" href="#historico">Histórico</a>
+  </nav>
 
   <div class="board" id="board" hidden>
     <section class="column tasks-column" aria-labelledby="tasksTitle">
@@ -42,14 +47,15 @@
         <div></div>
       </div>
       <div id="goalList"></div>
-      <div class="done-goals" id="doneGoals"></div>
     </section>
   </div>
+
+  <div class="history" id="history" hidden></div>
 </main>
 
 <div class="toast" id="toast" role="status" hidden></div>
 
-<script type="module" src="dashboard.js?v=2"></script>
+<script type="module" src="dashboard.js?v=3"></script>
 
 </body>
 </html>

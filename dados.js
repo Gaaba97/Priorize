@@ -3,8 +3,13 @@
 // Documento tasks/{uid} no Firestore:
 //   items:   ["texto", ...]   tarefas do dia, em ordem de prioridade
 //   taskIds: ["id", ...]      id de cada tarefa, na mesma ordem de items
-//   goals:   [{ id, text, done, doneAt, subs: [{ id, text, done, weight }] }]
+//   goals:   [{ id, text, subs: [{ id, text, done, weight }] }]
 //            weight: % do objetivo que o passo representa, ou null para dividir o que sobra
+//   dates:   [{ id, due, createdAt, postponed }]  prazos de tarefas e objetivos (ver prazos.js).
+//            Ficam fora de goals porque a versão anterior do site regrava goals sem eles
+//   history: [{ id, kind, text, createdAt, due, postponed, doneAt, rank, subs? }]
+//            o que saiu da lista. kind: "task" ou "goal"; doneAt: null se não foi
+//            finalizado; rank: a posição em que estava
 //   rev:     número que cresce a cada gravação
 
 export const newId = () => crypto.randomUUID();
@@ -40,29 +45,62 @@ export const normalizeGoals = goals => goals.map(g => ({
   ...g, subs: g.subs.map(s => ({ ...s, weight: s.weight ?? null }))
 }));
 
+const DATES = { due: null, createdAt: null, postponed: 0 };
+
+export const toEntry = (item, kind, rank, doneAt) => ({
+  id: item.id, kind, text: item.text,
+  createdAt: item.createdAt ?? null, due: item.due ?? null, postponed: item.postponed ?? 0,
+  doneAt, rank,
+  ...(kind === "goal" ? { subs: filledSubs(item) } : {})
+});
+
+export const fromEntry = ({ id, text, createdAt, due, postponed, subs }) => ({
+  id, text, createdAt, due, postponed, ...(subs ? { subs } : {})
+});
+
 // Listas antigas só têm items. O id pela posição é igual em todas as abas.
 // goals é null quando o campo não existe no documento.
 export function parse(data) {
   const texts = data?.items ?? [];
   const ids = data?.taskIds?.length === texts.length ? data.taskIds : texts.map((_, i) => `antiga-${i}`);
+  const dates = new Map((data?.dates ?? []).map(({ id, ...rest }) => [id, rest]));
+  const history = [...(data?.history ?? [])];
+  const archived = new Set(history.map(e => e.id));
+  const tasks = texts.map((text, i) => ({ id: ids[i], text, ...DATES, ...dates.get(ids[i]) }));
+
+  // A versão anterior guardava os objetivos concluídos junto com os abertos.
+  const goals = [];
+  normalizeGoals(data?.goals ?? []).forEach(({ done, doneAt, ...rest }) => {
+    const goal = { ...rest, ...DATES, ...dates.get(rest.id) };
+    if (archived.has(goal.id)) return;
+    if (done) history.push(toEntry(goal, "goal", null, doneAt ?? 0));
+    else goals.push(goal);
+  });
   return {
-    tasks: texts.map((text, i) => ({ id: ids[i], text })).filter(t => !isBlank(t)),
-    goals: data?.goals ? normalizeGoals(data.goals) : null
+    tasks: tasks.filter(t => !isBlank(t) && !archived.has(t.id)),
+    goals: data?.goals ? goals : null,
+    history
   };
 }
+
+const cleanSubs = item => filledSubs(item)
+  .map(s => ({ id: s.id, text: s.text, done: !!s.done, weight: s.weight ?? null }));
 
 // Linhas em branco existem só na tela, enquanto a pessoa digita.
 export function serialize(state) {
   const tasks = state.tasks.filter(t => !isBlank(t));
+  const goals = state.goals.filter(g => !isBlank(g) || filledSubs(g).length);
   return {
     items: tasks.map(t => t.text),
     taskIds: tasks.map(t => t.id),
-    goals: state.goals
-      .map(g => ({
-        id: g.id, text: g.text, done: !!g.done, doneAt: g.doneAt ?? null,
-        subs: filledSubs(g).map(s => ({ id: s.id, text: s.text, done: !!s.done, weight: s.weight ?? null }))
-      }))
-      .filter(g => !isBlank(g) || g.subs.length)
+    goals: goals.map(g => ({ id: g.id, text: g.text, subs: cleanSubs(g) })),
+    dates: [...tasks, ...goals].map(i => ({
+      id: i.id, due: i.due ?? null, createdAt: i.createdAt ?? null, postponed: i.postponed ?? 0
+    })),
+    history: state.history.map(e => ({
+      ...toEntry(e, e.kind, e.rank ?? null, e.doneAt ?? null),
+      ...(e.subs ? { subs: cleanSubs(e) } : {})
+    }))
   };
 }
 
@@ -108,7 +146,10 @@ function mergeList(base, local, remote) {
   return order.filter(id => result.has(id)).map(id => result.get(id));
 }
 
-export const merge = (base, local, remote) => ({
-  tasks: mergeList(base.tasks, local.tasks, remote.tasks),
-  goals: mergeList(base.goals, local.goals, remote.goals)
-});
+export function merge(base, local, remote) {
+  const history = mergeList(base.history, local.history, remote.history);
+  // Se uma aba finalizou e outra editou, vale o que foi finalizado.
+  const archived = new Set(history.map(e => e.id));
+  const open = key => mergeList(base[key], local[key], remote[key]).filter(i => !archived.has(i.id));
+  return { tasks: open("tasks"), goals: open("goals"), history };
+}

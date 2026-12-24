@@ -1,9 +1,12 @@
-// Ao publicar, aumente o ?v= aqui e no dashboard.html, para o navegador não
+// Ao publicar, aumente o ?v= em todos os imports e no dashboard.html, para o navegador não
 // misturar arquivos novos com os antigos do cache.
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
 import { getAuth, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
 import { getFirestore, doc, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
-import { newId, isBlank, progress, weights, normalizeGoals, parse, serialize, merge } from "./dados.js?v=2";
+import { newId, isBlank, progress, weights, parse, serialize, merge, toEntry, fromEntry } from "./dados.js?v=3";
+import { deadline, isOverdue, nextTime, toDate, toDateTime, dueHint } from "./prazos.js?v=3";
+import { el, button } from "./tela.js?v=3";
+import { renderHistory } from "./historico.js?v=3";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBll8nZcmuncKUN7xiK2Ku7Xv7gR7z4HwY",
@@ -20,32 +23,35 @@ const db = getFirestore(app);
 const $ = id => document.getElementById(id);
 
 let userId = null;
-let state = { tasks: [], goals: [] }; // o que está na tela
+let state = { tasks: [], goals: [], history: [] }; // o que está na tela
 let base = null;                      // o último estado conhecido do banco
 let baseRev = 0;
 const openGoals = new Set();
-let showDone = false;
+const panelMode = new Map(); // id -> "late" ou "postpone", na pergunta de prazo vencido
+let view = location.hash === "#historico" ? "history" : "list";
 
 /* ---------- Banco ---------- */
 
 const userDoc = () => doc(db, "tasks", userId);
-const backupKey = () => `priorize-objetivos-${userId}`;
+const backupKey = () => `priorize-copia-${userId}`;
 
-// Uma aba aberta com a versão antiga do site regrava o documento sem o campo
-// goals. Nesse caso, os objetivos são recuperados daqui.
+// Uma aba aberta com a primeira versão do site regrava o documento só com as
+// tarefas. Nesse caso, os objetivos e o histórico são recuperados daqui.
 function readRemote(data) {
   const remote = parse(data);
   const lostGoals = remote.goals === null;
   if (lostGoals) {
-    remote.goals = base?.goals ?? normalizeGoals(JSON.parse(localStorage.getItem(backupKey()) ?? "[]"));
+    const copy = base ?? JSON.parse(localStorage.getItem(backupKey()) ?? "null");
+    remote.goals = copy?.goals ?? [];
+    remote.history = copy?.history ?? [];
   }
-  return { remote, restore: lostGoals && remote.goals.length > 0 };
+  return { remote, restore: lostGoals && remote.goals.length + remote.history.length > 0 };
 }
 
 function setBase(next, rev) {
   base = next;
   baseRev = rev;
-  localStorage.setItem(backupKey(), JSON.stringify(base.goals));
+  localStorage.setItem(backupKey(), JSON.stringify({ goals: base.goals, history: base.history }));
 }
 
 let unsubscribe = null;
@@ -71,7 +77,8 @@ function listen() {
     state = firstLoad ? structuredClone(remote) : merge(base, state, remote);
     setBase(remote, data?.rev ?? 0);
     if (firstLoad) {
-      $("board").hidden = false;
+      $("views").hidden = false;
+      showView();
       showStatus("");
     }
     if (firstLoad || JSON.stringify(state) !== before) requestRender();
@@ -152,10 +159,11 @@ function showStatus(text, retry) {
 }
 
 let toastTimer = null;
-function showUndo(text, undo) {
+function showToast(text, undo) {
   clearTimeout(toastTimer);
   const hide = () => { $("toast").hidden = true; };
-  $("toast").replaceChildren(text, button("undo-btn", "Desfazer", "", () => {
+  $("toast").replaceChildren(text);
+  if (undo) $("toast").append(button("undo-btn", "Desfazer", "", () => {
     hide();
     undo();
     render();
@@ -167,35 +175,24 @@ function showUndo(text, undo) {
 
 /* ---------- Tela ---------- */
 
-function el(tag, className, ...children) {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  node.append(...children);
-  return node;
-}
-
-function button(className, text, label, onClick) {
-  const node = el("button", className, text);
-  node.type = "button";
-  if (label) node.title = label, node.setAttribute("aria-label", label);
-  if (onClick) node.addEventListener("click", onClick);
-  return node;
-}
-
 // Redesenhar no meio de um clique, de um arraste ou de um acento
-// interromperia a pessoa. Nesses casos, a tela espera.
+// interromperia a pessoa. Trocar um campo de data apagaria o que já foi
+// digitado nele. Nesses casos, a tela espera.
 let pointerDown = false;
 let composing = false;
 let renderPending = false;
 
+const pickingDate = () => ["time", "date", "datetime-local"].includes(document.activeElement?.type);
+const busy = () => pointerDown || composing || pickingDate();
+
 function requestRender() {
-  if (pointerDown || composing) renderPending = true;
+  if (busy()) renderPending = true;
   else render();
 }
 
 function settle() {
   setTimeout(() => {
-    if (pointerDown || composing) return;
+    if (busy()) return;
     if (removeBlanks() || renderPending) render();
   }, 50);
 }
@@ -207,11 +204,10 @@ for (const type of ["pointerup", "pointercancel"]) {
 document.addEventListener("compositionstart", () => { composing = true; });
 document.addEventListener("compositionend", () => { composing = false; settle(); });
 
-const activeGoals = () => state.goals.filter(g => !g.done);
-
 // Apagar o texto só remove a linha depois que a pessoa sai do campo.
 function removeBlanks() {
-  const focused = document.activeElement?.dataset?.id ?? document.activeElement?.dataset?.weight;
+  const { id, weight, due } = document.activeElement?.dataset ?? {};
+  const focused = id ?? weight ?? due;
   const keep = item => !isBlank(item) || item.id === focused;
   const before = JSON.stringify(serialize(state));
   const count = state.tasks.length + state.goals.length + state.goals.flatMap(g => g.subs).length;
@@ -225,31 +221,32 @@ function removeBlanks() {
   return count !== state.tasks.length + state.goals.length + state.goals.flatMap(g => g.subs).length;
 }
 
-const newTask = () => ({ id: newId(), text: "" });
+const newItem = () => ({ id: newId(), text: "", due: null, createdAt: Date.now(), postponed: 0 });
+const newTask = newItem;
 const newSub = () => ({ id: newId(), text: "", done: false, weight: null });
-const newGoal = () => ({ id: newId(), text: "", done: false, doneAt: null, subs: [] });
+const newGoal = () => ({ ...newItem(), subs: [] });
 
 function ensureRows() {
   if (!state.tasks.length) state.tasks.push(newTask());
-  if (!activeGoals().length) state.goals.push(newGoal());
+  if (!state.goals.length) state.goals.push(newGoal());
 }
 
 function render(focusId) {
   renderPending = false;
   ensureRows();
   const active = document.activeElement;
-  const field = !focusId && active?.dataset?.weight ? "weight" : "id";
+  const field = (!focusId && ["weight", "due"].find(name => active?.dataset?.[name])) || "id";
   const id = focusId ?? active?.dataset?.[field];
   const selection = !focusId && id ? [active.selectionStart, active.selectionEnd] : null;
 
   renderList($("taskList"), state.tasks, taskRow, addTask, "Nova tarefa");
-  renderList($("goalList"), activeGoals(), goalRow, addGoal, "Novo objetivo");
-  renderDoneGoals();
+  renderList($("goalList"), state.goals, goalRow, addGoal, "Novo objetivo");
+  if (view === "history") showHistory();
 
   const input = id && document.querySelector(`input[data-${field}="${CSS.escape(id)}"]`);
   if (input) {
     input.focus();
-    if (selection) input.setSelectionRange(...selection);
+    if (selection?.[0] != null) input.setSelectionRange(...selection);
   }
 }
 
@@ -326,7 +323,7 @@ function addSub(goalId) {
 }
 
 function nextOrAdd(id, add) {
-  const list = listOf(id).filter(i => i.subs === undefined || !i.done);
+  const list = listOf(id);
   const next = list[list.findIndex(i => i.id === id) + 1];
   if (next) document.querySelector(`input[data-id="${CSS.escape(next.id)}"]`).focus();
   else add();
@@ -340,7 +337,7 @@ function remove(id, message) {
   render();
   changed();
   if (isBlank(item)) return;
-  showUndo(message, () => {
+  showToast(message, () => {
     const target = parentId ? find(parentId)?.subs : item.subs ? state.goals : state.tasks;
     target?.splice(index, 0, item);
   });
@@ -355,7 +352,8 @@ function taskRow(task, index) {
       }),
       el("div", "actions",
         dragHandle(task.id),
-        button("check-btn", "✔", "Concluir tarefa", () => remove(task.id, "Tarefa concluída.")))));
+        button("check-btn", "✔", "Concluir tarefa", () => check(task.id)))),
+    dueArea(task.id));
 }
 
 function goalRow(goal, index) {
@@ -383,7 +381,8 @@ function goalRow(goal, index) {
       }),
       el("div", "actions",
         dragHandle(goal.id),
-        button("check-btn", "✔", "Concluir objetivo", () => finishGoal(goal.id)))),
+        button("check-btn", "✔", "Concluir objetivo", () => check(goal.id)))),
+    dueArea(goal.id),
     meta);
 
   if (isOpen && goal.subs.length) {
@@ -477,37 +476,216 @@ function subRow(sub, goalId, updateMeta) {
   return row;
 }
 
-function finishGoal(id) {
-  const goal = find(id);
-  if (isBlank(goal)) return;
-  goal.done = true;
-  goal.doneAt = Date.now();
+/* ---------- Prazo e finalização ---------- */
+
+// Linha do prazo e, se ele já passou, a pergunta sobre o que aconteceu.
+function dueArea(id) {
+  const isGoal = !!find(id).subs;
+  const input = el("input", "due-input");
+  input.type = isGoal ? "date" : "time";
+  input.dataset.due = id;
+  input.setAttribute("aria-label", isGoal ? "Data do prazo" : "Horário do prazo");
+  if (isGoal) input.max = "9999-12-31";
+  const hint = el("span", "due-hint");
+  const clear = button("due-clear", "✕", "Tirar o prazo", () => {
+    setDue(id, null);
+    refresh();
+  });
+  const line = el("div", "due-line", el("label", "due-label", "Prazo ", input), clear, hint);
+  const area = el("div", "due-area", line);
+
+  const shown = () => {
+    const { due } = find(id) ?? {};
+    return !due ? "" : isGoal ? due : due.slice(11);
+  };
+  const refresh = () => {
+    const item = find(id);
+    if (!item) return;
+    const overdue = isOverdue(item);
+    hint.textContent = dueHint(item.due);
+    hint.classList.toggle("overdue", overdue);
+    clear.hidden = !item.due;
+    if (document.activeElement !== input) input.value = shown();
+    // A linha fica no lugar: trocá-la no meio de um clique cancelaria o clique.
+    area.querySelector(".overdue-panel")?.remove();
+    if (overdue) area.append(overduePanel(id, isGoal, refresh));
+  };
+
+  // Enquanto a pessoa troca uma parte do horário, o campo pode ficar vazio.
+  // Vazio só vale quando ela sai do campo.
+  input.addEventListener("change", () => {
+    if (!input.value || input.value === shown()) return;
+    if (isGoal && input.value < "2000") return; // ano ainda incompleto
+    setDue(id, isGoal ? input.value : nextTime(input.value));
+    hint.textContent = dueHint(find(id).due);
+    clear.hidden = false;
+  });
+  input.addEventListener("blur", () => {
+    if (find(id)?.due && !input.value && !input.validity.badInput) setDue(id, null);
+    refresh();
+    settle();
+  });
+  refresh();
+  return area;
+}
+
+function setDue(id, due) {
+  const item = find(id);
+  if (!item || item.due === due) return;
+  if (due && isOverdue(item)) item.postponed = (item.postponed ?? 0) + 1;
+  item.due = due;
+  panelMode.delete(id);
+  changed();
+}
+
+function overduePanel(id, isGoal, refresh) {
+  const { due } = find(id);
+  const mode = panelMode.get(id);
+  const setMode = next => {
+    next ? panelMode.set(id, next) : panelMode.delete(id);
+    refresh();
+    document.querySelector(`[data-panel="${CSS.escape(id)}"] :is(input, button)`)?.focus();
+  };
+  const panel = el("div", "overdue-panel");
+  panel.dataset.panel = id;
+
+  if (!mode) {
+    panel.append(
+      el("p", "", isGoal ? "Este objetivo foi finalizado?" : "Esta tarefa foi finalizada?"),
+      el("div", "answers",
+        button("answer on-time", "✔ Dentro do prazo", "", () => finish(id, deadline(due), "Registrado: dentro do prazo.")),
+        button("answer late", "! Fora do prazo", "", () => setMode("late")),
+        button("answer missed", isGoal ? "✕ Não finalizado" : "✕ Não finalizada", "", () => finish(id, null, `Registrado: ${isGoal ? "não finalizado" : "não finalizada"}.`)),
+        button("answer", "Ainda vou fazer", "", () => setMode("postpone"))));
+    return panel;
+  }
+
+  const now = new Date();
+  const format = isGoal ? toDate : toDateTime;
+  const late = mode === "late";
+  const input = el("input", "due-input");
+  input.type = isGoal ? "date" : "datetime-local";
+  if (late) {
+    input.value = input.max = format(now);
+    input.min = due;
+  } else {
+    input.min = format(now);
+    input.value = isGoal
+      ? toDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7))
+      : toDateTime(new Date(now.getTime() + 3600000));
+  }
+  const error = el("p", "panel-error");
+  error.setAttribute("role", "alert");
+
+  const confirm = () => {
+    const value = input.value;
+    if (!value) return error.textContent = "Preencha a data.";
+    const moment = isGoal ? new Date(`${value}T12:00`).getTime() : new Date(value).getTime();
+    if (late) {
+      if (value > format(new Date())) return error.textContent = "Essa data ainda não chegou.";
+      if (value <= due) return error.textContent = "Essa data está dentro do prazo. Volte e escolha “Dentro do prazo”.";
+      finish(id, Math.min(moment, Date.now()), "Registrado: fora do prazo.");
+    } else {
+      if (deadline(value) < Date.now()) return error.textContent = "Escolha uma data que ainda não passou.";
+      setDue(id, value);
+      render();
+    }
+  };
+  input.addEventListener("keydown", e => { if (e.key === "Enter") confirm(); });
+  input.addEventListener("blur", settle);
+
+  panel.append(
+    el("label", "", late ? "Quando foi finalizado? " : "Qual é o novo prazo? ", input),
+    error,
+    el("div", "answers",
+      button("answer primary", "Salvar", "", confirm),
+      button("answer", "Voltar", "", () => setMode(null))));
+  return panel;
+}
+
+// Com o prazo vencido, o ✔ não diz quando a tarefa ficou pronta. A pergunta diz.
+function check(id) {
+  const item = find(id);
+  if (isBlank(item)) {
+    if (!item.subs) remove(id);
+    return;
+  }
+  if (isOverdue(item)) {
+    const panel = document.querySelector(`[data-panel="${CSS.escape(id)}"]`);
+    if (!panel) return render();
+    panel.classList.remove("attention");
+    void panel.offsetWidth; // reinicia a animação
+    panel.classList.add("attention");
+    panel.querySelector("button, input").focus();
+    return;
+  }
+  finish(id, Date.now(), item.subs ? "Objetivo concluído. Parabéns!" : "Tarefa concluída.");
+}
+
+function finish(id, doneAt, message) {
+  const list = listOf(id);
+  const index = list.findIndex(i => i.id === id);
+  const [item] = list.splice(index, 1);
+  state.history.push(toEntry(item, item.subs ? "goal" : "task", index + 1, doneAt));
+  panelMode.delete(id);
   render();
   changed();
-  showUndo("Objetivo concluído. Parabéns!", () => reopenGoal(id));
+  showToast(message, () => reopen(id, index));
 }
 
-function reopenGoal(id) {
-  const goal = find(id);
-  if (goal) Object.assign(goal, { done: false, doneAt: null });
+function reopen(id, index = Infinity) {
+  const position = state.history.findIndex(e => e.id === id);
+  if (position < 0) return;
+  const [entry] = state.history.splice(position, 1);
+  const list = entry.kind === "goal" ? state.goals : state.tasks;
+  const blank = list.findIndex(isBlank);
+  list.splice(Math.min(index, blank < 0 ? list.length : blank), 0, fromEntry(entry));
 }
 
-function renderDoneGoals() {
-  const goals = state.goals.filter(g => g.done).sort((a, b) => b.doneAt - a.doneAt);
-  if (!goals.length) return $("doneGoals").replaceChildren();
+function deleteEntry(id) {
+  const index = state.history.findIndex(e => e.id === id);
+  const [entry] = state.history.splice(index, 1);
+  render();
+  changed();
+  showToast("Excluído do histórico.", () => state.history.splice(index, 0, entry));
+}
 
-  const toggle = button("done-toggle", `${showDone ? "▾" : "▸"} Concluídos (${goals.length})`, "", () => {
-    showDone = !showDone;
-    render();
+// Atualiza a tela quando um prazo vence ou quando o dia vira.
+const dueSignature = () => [...state.tasks, ...state.goals].map(i => dueHint(i.due)).join("|");
+let lastSignature = "";
+setInterval(() => {
+  const signature = dueSignature();
+  if (signature === lastSignature) return;
+  lastSignature = signature;
+  if (base) requestRender();
+}, 15000);
+
+/* ---------- Lista ou histórico ---------- */
+
+function showHistory() {
+  renderHistory($("history"), state, {
+    reopen: id => { reopen(id); render(); changed(); showToast("De volta à lista."); },
+    remove: deleteEntry,
+    openList: () => { location.hash = ""; }
   });
-  toggle.setAttribute("aria-expanded", showDone);
-  $("doneGoals").replaceChildren(toggle, ...(showDone ? goals.map(goal => el("div", "done-goal",
-    el("span", "done-text", goal.text),
-    el("span", "done-date", new Date(goal.doneAt).toLocaleDateString("pt-BR")),
-    button("link-btn", "Reabrir", "", () => { reopenGoal(goal.id); render(); changed(); }),
-    button("link-btn", "Excluir", "", () => remove(goal.id, "Objetivo excluído."))
-  )) : []));
 }
+
+function showView() {
+  $("board").hidden = view !== "list";
+  $("history").hidden = view !== "history";
+  for (const [id, name] of [["listTab", "list"], ["historyTab", "history"]]) {
+    if (name === view) $(id).setAttribute("aria-current", "page");
+    else $(id).removeAttribute("aria-current");
+  }
+}
+
+window.addEventListener("hashchange", () => {
+  view = location.hash === "#historico" ? "history" : "list";
+  if (!base) return;
+  showView();
+  render();
+  window.scrollTo(0, 0);
+});
 
 /* ---------- Arrastar (mouse, dedo ou setas do teclado) ---------- */
 
@@ -562,7 +740,7 @@ function dragHandle(id) {
     const step = { ArrowUp: -1, ArrowDown: 1 }[e.key];
     if (!step) return;
     e.preventDefault();
-    const list = listOf(id).filter(i => i.subs === undefined || !i.done);
+    const list = listOf(id);
     const neighbor = list[list.findIndex(i => i.id === id) + step];
     if (neighbor) move(id, neighbor.id);
     document.querySelector(`[data-handle="${CSS.escape(id)}"]`)?.focus();
