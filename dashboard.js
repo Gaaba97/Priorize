@@ -1,7 +1,9 @@
+// Ao publicar, aumente o ?v= aqui e no dashboard.html, para o navegador não
+// misturar arquivos novos com os antigos do cache.
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
 import { getAuth, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
 import { getFirestore, doc, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
-import { newId, isBlank, progress, parse, serialize, merge } from "./dados.js";
+import { newId, isBlank, progress, weights, normalizeGoals, parse, serialize, merge } from "./dados.js?v=2";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBll8nZcmuncKUN7xiK2Ku7Xv7gR7z4HwY",
@@ -35,7 +37,7 @@ function readRemote(data) {
   const remote = parse(data);
   const lostGoals = remote.goals === null;
   if (lostGoals) {
-    remote.goals = base?.goals ?? JSON.parse(localStorage.getItem(backupKey()) ?? "[]");
+    remote.goals = base?.goals ?? normalizeGoals(JSON.parse(localStorage.getItem(backupKey()) ?? "[]"));
   }
   return { remote, restore: lostGoals && remote.goals.length > 0 };
 }
@@ -209,7 +211,7 @@ const activeGoals = () => state.goals.filter(g => !g.done);
 
 // Apagar o texto só remove a linha depois que a pessoa sai do campo.
 function removeBlanks() {
-  const focused = document.activeElement?.dataset?.id;
+  const focused = document.activeElement?.dataset?.id ?? document.activeElement?.dataset?.weight;
   const keep = item => !isBlank(item) || item.id === focused;
   const before = JSON.stringify(serialize(state));
   const count = state.tasks.length + state.goals.length + state.goals.flatMap(g => g.subs).length;
@@ -224,7 +226,7 @@ function removeBlanks() {
 }
 
 const newTask = () => ({ id: newId(), text: "" });
-const newSub = () => ({ id: newId(), text: "", done: false });
+const newSub = () => ({ id: newId(), text: "", done: false, weight: null });
 const newGoal = () => ({ id: newId(), text: "", done: false, doneAt: null, subs: [] });
 
 function ensureRows() {
@@ -236,14 +238,15 @@ function render(focusId) {
   renderPending = false;
   ensureRows();
   const active = document.activeElement;
-  const id = focusId ?? active?.dataset?.id;
-  const selection = !focusId && active?.dataset?.id ? [active.selectionStart, active.selectionEnd] : null;
+  const field = !focusId && active?.dataset?.weight ? "weight" : "id";
+  const id = focusId ?? active?.dataset?.[field];
+  const selection = !focusId && id ? [active.selectionStart, active.selectionEnd] : null;
 
   renderList($("taskList"), state.tasks, taskRow, addTask, "Nova tarefa");
   renderList($("goalList"), activeGoals(), goalRow, addGoal, "Novo objetivo");
   renderDoneGoals();
 
-  const input = id && document.querySelector(`input[data-id="${CSS.escape(id)}"]`);
+  const input = id && document.querySelector(`input[data-${field}="${CSS.escape(id)}"]`);
   if (input) {
     input.focus();
     if (selection) input.setSelectionRange(...selection);
@@ -358,8 +361,18 @@ function taskRow(task, index) {
 function goalRow(goal, index) {
   const isOpen = openGoals.has(goal.id);
   const meta = el("div", "goal-meta");
-  const updateMeta = () => meta.replaceChildren(...goalMeta(find(goal.id)));
-  updateMeta();
+  const hint = el("div", "weight-hint");
+  const updateMeta = () => {
+    const current = find(goal.id);
+    meta.replaceChildren(...goalMeta(current));
+    const { shares, total } = weights(current);
+    for (const input of row.querySelectorAll("input[data-weight]")) {
+      input.placeholder = formatWeight(shares.get(input.dataset.weight));
+    }
+    hint.textContent = !shares.size || Math.abs(total - 100) < 0.05 ? ""
+      : total < 100 ? `Os subobjetivos somam ${formatWeight(total)}%. Faltam ${formatWeight(100 - total)}%.`
+      : `Os subobjetivos somam ${formatWeight(total)}%. O progresso foi ajustado para caber em 100%.`;
+  };
 
   const row = el("div", "item",
     el("div", "task",
@@ -376,8 +389,10 @@ function goalRow(goal, index) {
   if (isOpen && goal.subs.length) {
     row.append(el("div", "subs",
       ...goal.subs.map(sub => subRow(sub, goal.id, updateMeta)),
+      hint,
       button("add-sub-btn", "+ Subobjetivo", "", () => addSub(goal.id))));
   }
+  updateMeta();
   return row;
 }
 
@@ -406,6 +421,38 @@ function goalMeta(goal) {
   return [toggle, bar, el("div", "progress-text", el("strong", "", `${percent}%`), ` ${done} de ${total}`)];
 }
 
+const formatWeight = value => value == null ? "" : String(Math.round(value * 10) / 10).replace(".", ",");
+
+function parseWeight(text) {
+  const value = parseFloat(text.replace(",", "."));
+  return Number.isNaN(value) ? null : Math.min(100, Math.max(0, value));
+}
+
+function weightInput(sub, updateMeta) {
+  const input = el("input");
+  input.type = "text";
+  input.inputMode = "decimal";
+  input.maxLength = 5;
+  input.value = formatWeight(sub.weight);
+  input.dataset.weight = sub.id;
+  input.title = "Quanto este passo representa do objetivo. Vazio: divide o que sobra.";
+  input.setAttribute("aria-label", "Porcentagem do objetivo");
+  input.addEventListener("input", () => {
+    find(sub.id).weight = parseWeight(input.value);
+    updateMeta();
+    changed(800);
+  });
+  input.addEventListener("focus", () => input.select());
+  input.addEventListener("blur", () => {
+    input.value = formatWeight(find(sub.id)?.weight);
+    settle();
+  });
+  input.addEventListener("keydown", e => {
+    if (e.key === "Enter") input.blur();
+  });
+  return el("label", "weight", input, "%");
+}
+
 function subRow(sub, goalId, updateMeta) {
   const check = el("input", "sub-check");
   check.type = "checkbox";
@@ -417,6 +464,7 @@ function subRow(sub, goalId, updateMeta) {
       onInput: updateMeta,
       onEnter: () => nextOrAdd(sub.id, () => addSub(goalId))
     }),
+    weightInput(sub, updateMeta),
     el("div", "actions",
       dragHandle(sub.id),
       button("check-btn", "✕", "Remover subobjetivo", () => remove(sub.id, "Subobjetivo removido."))));

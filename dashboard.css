@@ -233,13 +233,34 @@ button, input { font-family: inherit; }
 
 .sub {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) 64px;
+  grid-template-columns: 22px minmax(0, 1fr) 62px 64px;
   align-items: center;
   gap: 6px;
 }
 
 .sub input[data-id] { padding: 9px 12px; font-size: 0.95em; }
 .sub.done input[data-id] { color: #6b6b6b; text-decoration: line-through; }
+
+.weight {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 0.9em;
+  color: #555;
+}
+
+.weight input {
+  width: 46px;
+  padding: 9px 4px;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+  font-size: 1em;
+  text-align: center;
+}
+
+.weight input:focus { outline: 2px solid #764ba2; outline-offset: -1px; }
+.weight-hint { padding: 6px 4px 0; font-size: 0.85em; color: #a33a00; }
+.weight-hint:empty { display: none; }
 .sub-check { width: 18px; height: 18px; accent-color: #764ba2; cursor: pointer; }
 
 .done-goals { margin-top: 20px; }
@@ -287,7 +308,6 @@ button, input { font-family: inherit; }
 /* === TELAS MENORES === */
 @media (max-width: 1100px) {
   .board { grid-template-columns: minmax(0, 700px); justify-content: center; }
-  .tasks-column { order: -1; }
 }
 
 @media (max-width: 640px) {
@@ -311,5 +331,6 @@ button, input { font-family: inherit; }
   .task { grid-template-columns: 26px minmax(0, 1fr) 64px; gap: 4px; }
   .item input[data-id] { padding: 12px 10px; font-size: 16px; }
   .goal-meta { margin: 4px 0 0 28px; }
-  .subs { margin-left: 34px; padding-left: 8px; }
+  .subs { margin-left: 14px; padding-left: 8px; }
+  .weight input { padding: 12px 2px; font-size: 16px; }
 }
