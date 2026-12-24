@@ -3,10 +3,11 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-app.js";
 import { getAuth, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
 import { getFirestore, doc, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
-import { newId, isBlank, progress, weights, parse, serialize, merge, toEntry, fromEntry } from "./dados.js?v=3";
-import { deadline, isOverdue, nextTime, toDate, toDateTime, dueHint } from "./prazos.js?v=3";
-import { el, button } from "./tela.js?v=3";
-import { renderHistory } from "./historico.js?v=3";
+import { newId, isBlank, progress, weights, parse, serialize, merge, toEntry, fromEntry,
+  openTaskOf, goalName, setSubDone, completeLinked, reopenLinked } from "./dados.js?v=4";
+import { deadline, isOverdue, nextTime, toDate, toDateTime, dueHint } from "./prazos.js?v=4";
+import { el, button } from "./tela.js?v=4";
+import { renderHistory } from "./historico.js?v=4";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBll8nZcmuncKUN7xiK2Ku7Xv7gR7z4HwY",
@@ -159,15 +160,19 @@ function showStatus(text, retry) {
 }
 
 let toastTimer = null;
-function showToast(text, undo) {
+const undoing = undo => () => {
+  undo();
+  render();
+  changed();
+};
+
+function showToast(text, action, label = "Desfazer") {
   clearTimeout(toastTimer);
   const hide = () => { $("toast").hidden = true; };
   $("toast").replaceChildren(text);
-  if (undo) $("toast").append(button("undo-btn", "Desfazer", "", () => {
+  if (action) $("toast").append(button("undo-btn", label, "", () => {
     hide();
-    undo();
-    render();
-    changed();
+    action();
   }));
   $("toast").hidden = false;
   toastTimer = setTimeout(hide, 8000);
@@ -337,13 +342,71 @@ function remove(id, message) {
   render();
   changed();
   if (isBlank(item)) return;
-  showToast(message, () => {
+  showToast(message, undoing(() => {
     const target = parentId ? find(parentId)?.subs : item.subs ? state.goals : state.tasks;
     target?.splice(index, 0, item);
-  });
+  }));
+}
+
+// Leva a pessoa até um item, sem abrir o teclado do celular.
+function reveal(id) {
+  const row = document.querySelector(`input[data-id="${CSS.escape(id)}"]`)?.closest(".item");
+  if (!row) return;
+  row.tabIndex = -1;
+  row.focus({ preventScroll: true });
+  row.scrollIntoView({ block: "center", behavior: "smooth" });
+}
+
+// Etiqueta com o objetivo de onde a tarefa veio.
+function goalTag({ goalId, subId, goal }) {
+  const name = goalName(state, { goalId, goal });
+  const tag = state.goals.some(g => g.id === goalId)
+    ? button("goal-tag", name, `Ver o objetivo: ${name}`, () => {
+      openGoals.add(goalId);
+      render();
+      reveal(find(subId) ? subId : goalId);
+    })
+    : el("span", "goal-tag", name);
+  tag.dataset.goal = goalId;
+  return tag;
+}
+
+function updateTags(goalId) {
+  for (const tag of document.querySelectorAll(`.goal-tag[data-goal="${CSS.escape(goalId)}"]`)) {
+    const name = goalName(state, { goalId });
+    tag.textContent = name;
+    tag.title = `Ver o objetivo: ${name}`;
+    tag.setAttribute("aria-label", tag.title);
+  }
+}
+
+// Cria a tarefa do dia ligada ao subobjetivo, no fim da lista.
+function doToday(goalId, subId) {
+  const sub = find(subId);
+  if (!sub || sub.done || isBlank(sub) || openTaskOf(state, subId)) return render();
+  const link = { goalId, subId, goal: goalName(state, { goalId }), marked: false };
+  const task = { ...newTask(), text: sub.text.trim(), link };
+  state.tasks = [...state.tasks.filter(t => !isBlank(t)), task];
+  render();
+  changed();
+  document.querySelector(`[data-today="${CSS.escape(subId)}"]`)?.focus({ preventScroll: true });
+  showToast(`Entrou nas tarefas do dia, na posição ${state.tasks.length}.`,
+    undoing(() => { state.tasks = state.tasks.filter(t => t.id !== task.id); }));
+}
+
+function todayButton(sub, goalId) {
+  if (sub.done || isBlank(sub)) return [];
+  const task = openTaskOf(state, sub.id);
+  const node = task
+    ? button("today-btn added", "✔ Nas tarefas do dia", "Ver a tarefa do dia", () => reveal(task.id))
+    : button("today-btn", "+ Fazer hoje", "", () => doToday(goalId, sub.id));
+  node.dataset.today = sub.id;
+  return [node];
 }
 
 function taskRow(task, index) {
+  const due = dueArea(task.id);
+  if (task.link) due.querySelector(".due-line").append(goalTag(task.link));
   return el("div", "item",
     el("div", "task",
       el("div", "task-number", String(index + 1)),
@@ -352,8 +415,8 @@ function taskRow(task, index) {
       }),
       el("div", "actions",
         dragHandle(task.id),
-        button("check-btn", "✔", "Concluir tarefa", () => check(task.id)))),
-    dueArea(task.id));
+        button("check-btn", "✔", "Concluir tarefa", () => checkItem(task.id)))),
+    due);
 }
 
 function goalRow(goal, index) {
@@ -376,12 +439,12 @@ function goalRow(goal, index) {
     el("div", "task",
       el("div", "task-number", String(index + 1)),
       textInput(goal, "O que você quer alcançar?", `Objetivo ${index + 1}`, {
-        onInput: updateMeta,
+        onInput: () => { updateMeta(); updateTags(goal.id); },
         onEnter: () => nextOrAdd(goal.id, addGoal)
       }),
       el("div", "actions",
         dragHandle(goal.id),
-        button("check-btn", "✔", "Concluir objetivo", () => check(goal.id)))),
+        button("check-btn", "✔", "Concluir objetivo", () => checkItem(goal.id)))),
     dueArea(goal.id),
     meta);
 
@@ -457,21 +520,32 @@ function subRow(sub, goalId, updateMeta) {
   check.type = "checkbox";
   check.checked = sub.done;
   check.setAttribute("aria-label", "Subobjetivo concluído");
+  const today = el("div", "sub-today");
+  const update = () => {
+    today.replaceChildren(...todayButton(find(sub.id), goalId));
+    updateMeta();
+  };
   const row = el("div", sub.done ? "item sub done" : "item sub",
     check,
     textInput(sub, "Um passo para chegar lá", "Subobjetivo", {
-      onInput: updateMeta,
+      onInput: update,
       onEnter: () => nextOrAdd(sub.id, () => addSub(goalId))
     }),
     weightInput(sub, updateMeta),
     el("div", "actions",
       dragHandle(sub.id),
-      button("check-btn", "✕", "Remover subobjetivo", () => remove(sub.id, "Subobjetivo removido."))));
+      button("check-btn", "✕", "Remover subobjetivo", () => remove(sub.id, "Subobjetivo removido."))),
+    today);
+  today.append(...todayButton(sub, goalId));
   check.addEventListener("change", () => {
-    find(sub.id).done = check.checked;
+    setSubDone(find(sub.id), check.checked);
     row.classList.toggle("done", check.checked);
-    updateMeta();
+    update();
     changed();
+    const task = check.checked && openTaskOf(state, sub.id);
+    if (task) showToast("Subobjetivo concluído. A tarefa do dia ligada a ele continua aberta.", () => {
+      if (find(task.id)) checkItem(task.id, !!find(sub.id)?.done);
+    }, "Concluir a tarefa");
   });
   return row;
 }
@@ -604,7 +678,7 @@ function overduePanel(id, isGoal, refresh) {
 }
 
 // Com o prazo vencido, o ✔ não diz quando a tarefa ficou pronta. A pergunta diz.
-function check(id) {
+function checkItem(id, together = false) {
   const item = find(id);
   if (isBlank(item)) {
     if (!item.subs) remove(id);
@@ -619,27 +693,34 @@ function check(id) {
     panel.querySelector("button, input").focus();
     return;
   }
-  finish(id, Date.now(), item.subs ? "Objetivo concluído. Parabéns!" : "Tarefa concluída.");
+  finish(id, Date.now(), item.subs ? "Objetivo concluído. Parabéns!" : "Tarefa concluída.", together);
 }
 
-function finish(id, doneAt, message) {
+const shorten = text => text.length > 40 ? `${text.slice(0, 39).trimEnd()}…` : text;
+
+function finish(id, doneAt, message, together) {
   const list = listOf(id);
   const index = list.findIndex(i => i.id === id);
   const [item] = list.splice(index, 1);
-  state.history.push(toEntry(item, item.subs ? "goal" : "task", index + 1, doneAt));
+  const entry = toEntry(item, item.subs ? "goal" : "task", index + 1, doneAt);
+  state.history.push(entry);
+  const goal = completeLinked(state, entry, together);
+  if (goal) message += ` “${shorten(goalName(state, entry.link))}” está em ${progress(goal).percent}%.`;
   panelMode.delete(id);
   render();
   changed();
-  showToast(message, () => reopen(id, index));
+  showToast(message, undoing(() => reopen(id, index)));
 }
 
 function reopen(id, index = Infinity) {
   const position = state.history.findIndex(e => e.id === id);
-  if (position < 0) return;
+  if (position < 0) return false;
   const [entry] = state.history.splice(position, 1);
+  const subReopened = reopenLinked(state, entry);
   const list = entry.kind === "goal" ? state.goals : state.tasks;
   const blank = list.findIndex(isBlank);
   list.splice(Math.min(index, blank < 0 ? list.length : blank), 0, fromEntry(entry));
+  return subReopened;
 }
 
 function deleteEntry(id) {
@@ -647,7 +728,7 @@ function deleteEntry(id) {
   const [entry] = state.history.splice(index, 1);
   render();
   changed();
-  showToast("Excluído do histórico.", () => state.history.splice(index, 0, entry));
+  showToast("Excluído do histórico.", undoing(() => state.history.splice(index, 0, entry)));
 }
 
 // Atualiza a tela quando um prazo vence ou quando o dia vira.
@@ -664,7 +745,12 @@ setInterval(() => {
 
 function showHistory() {
   renderHistory($("history"), state, {
-    reopen: id => { reopen(id); render(); changed(); showToast("De volta à lista."); },
+    reopen: id => {
+      const subReopened = reopen(id);
+      render();
+      changed();
+      showToast(subReopened ? "De volta à lista. O subobjetivo também foi reaberto." : "De volta à lista.");
+    },
     remove: deleteEntry,
     openList: () => { location.hash = ""; }
   });

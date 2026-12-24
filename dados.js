@@ -3,10 +3,14 @@
 // Documento tasks/{uid} no Firestore:
 //   items:   ["texto", ...]   tarefas do dia, em ordem de prioridade
 //   taskIds: ["id", ...]      id de cada tarefa, na mesma ordem de items
-//   goals:   [{ id, text, subs: [{ id, text, done, weight }] }]
+//   goals:   [{ id, text, subs: [{ id, text, done, weight, doneAt? }] }]
 //            weight: % do objetivo que o passo representa, ou null para dividir o que sobra
 //   dates:   [{ id, due, createdAt, postponed }]  prazos de tarefas e objetivos (ver prazos.js).
 //            Ficam fora de goals porque a versão anterior do site regrava goals sem eles
+//   links:   [{ id, goalId, subId, goal, marked }]  tarefas (abertas ou no histórico) criadas a
+//            partir de um subobjetivo. goal: nome do objetivo, para quando ele não existir
+//            mais; marked: a conclusão da tarefa marcou o subobjetivo. Ficam fora de history
+//            porque a versão anterior do site regrava history sem elas
 //   history: [{ id, kind, text, createdAt, due, postponed, doneAt, rank, subs? }]
 //            o que saiu da lista. kind: "task" ou "goal"; doneAt: null se não foi
 //            finalizado; rank: a posição em que estava
@@ -51,12 +55,60 @@ export const toEntry = (item, kind, rank, doneAt) => ({
   id: item.id, kind, text: item.text,
   createdAt: item.createdAt ?? null, due: item.due ?? null, postponed: item.postponed ?? 0,
   doneAt, rank,
-  ...(kind === "goal" ? { subs: filledSubs(item) } : {})
+  ...(kind === "goal" ? { subs: filledSubs(item) } : {}),
+  ...(item.link ? { link: item.link } : {})
 });
 
-export const fromEntry = ({ id, text, createdAt, due, postponed, subs }) => ({
-  id, text, createdAt, due, postponed, ...(subs ? { subs } : {})
+export const fromEntry = ({ id, text, createdAt, due, postponed, subs, link }) => ({
+  id, text, createdAt, due, postponed, ...(subs ? { subs } : {}), ...(link ? { link } : {})
 });
+
+/* ---------- Tarefas ligadas a subobjetivos ---------- */
+
+export const openTaskOf = (state, subId) =>
+  state.tasks.find(t => t.link?.subId === subId && !isBlank(t));
+
+export function goalName(state, link) {
+  const goal = [...state.goals, ...state.history].find(g => g.id === link.goalId);
+  return goal?.text.trim() || link.goal || "Objetivo sem nome";
+}
+
+export function setSubDone(sub, done, doneAt = Date.now()) {
+  sub.done = done;
+  if (done) sub.doneAt = doneAt;
+  else delete sub.doneAt;
+}
+
+const linkedSub = (state, link) => {
+  const goal = state.goals.find(g => g.id === link.goalId);
+  return { goal, sub: goal?.subs.find(s => s.id === link.subId) };
+};
+
+// Concluir a tarefa marca o subobjetivo. Devolve o objetivo que avançou, ou null.
+// together: o subobjetivo acabou de ser marcado, e a tarefa veio junto.
+export function completeLinked(state, entry, together = false) {
+  if (!entry.link || entry.doneAt == null) return null;
+  const { goal, sub } = linkedSub(state, entry.link);
+  const marks = !!sub && !sub.done;
+  entry.link = { ...entry.link, goal: goalName(state, entry.link), marked: marks || (together && !!sub) };
+  if (!marks) return null;
+  setSubDone(sub, true, entry.doneAt);
+  return goal;
+}
+
+// Reabrir a tarefa reabre o subobjetivo que ela marcou. entry já saiu do histórico.
+export function reopenLinked(state, entry) {
+  if (!entry.link?.marked) return false;
+  const { subId } = entry.link;
+  const { sub } = linkedSub(state, entry.link);
+  entry.link = { ...entry.link, marked: false };
+  const another = state.history.some(e => e.link?.marked && e.link.subId === subId);
+  if (!sub?.done || another) return false;
+  setSubDone(sub, false);
+  return true;
+}
+
+/* ---------- Leitura e gravação ---------- */
 
 // Listas antigas só têm items. O id pela posição é igual em todas as abas.
 // goals é null quando o campo não existe no documento.
@@ -64,9 +116,11 @@ export function parse(data) {
   const texts = data?.items ?? [];
   const ids = data?.taskIds?.length === texts.length ? data.taskIds : texts.map((_, i) => `antiga-${i}`);
   const dates = new Map((data?.dates ?? []).map(({ id, ...rest }) => [id, rest]));
-  const history = [...(data?.history ?? [])];
+  const links = new Map((data?.links ?? []).map(({ id, ...link }) => [id, link]));
+  const withLink = item => links.has(item.id) ? { ...item, link: links.get(item.id) } : item;
+  const history = (data?.history ?? []).map(withLink);
   const archived = new Set(history.map(e => e.id));
-  const tasks = texts.map((text, i) => ({ id: ids[i], text, ...DATES, ...dates.get(ids[i]) }));
+  const tasks = texts.map((text, i) => withLink({ id: ids[i], text, ...DATES, ...dates.get(ids[i]) }));
 
   // A versão anterior guardava os objetivos concluídos junto com os abertos.
   const goals = [];
@@ -84,7 +138,10 @@ export function parse(data) {
 }
 
 const cleanSubs = item => filledSubs(item)
-  .map(s => ({ id: s.id, text: s.text, done: !!s.done, weight: s.weight ?? null }));
+  .map(s => ({
+    id: s.id, text: s.text, done: !!s.done, weight: s.weight ?? null,
+    ...(s.done && s.doneAt ? { doneAt: s.doneAt } : {})
+  }));
 
 // Linhas em branco existem só na tela, enquanto a pessoa digita.
 export function serialize(state) {
@@ -97,7 +154,10 @@ export function serialize(state) {
     dates: [...tasks, ...goals].map(i => ({
       id: i.id, due: i.due ?? null, createdAt: i.createdAt ?? null, postponed: i.postponed ?? 0
     })),
-    history: state.history.map(e => ({
+    links: [...tasks, ...state.history].filter(i => i.link).map(({ id, link }) => ({
+      id, goalId: link.goalId, subId: link.subId, goal: link.goal ?? "", marked: !!link.marked
+    })),
+    history: state.history.map(({ link, ...e }) => ({
       ...toEntry(e, e.kind, e.rank ?? null, e.doneAt ?? null),
       ...(e.subs ? { subs: cleanSubs(e) } : {})
     }))

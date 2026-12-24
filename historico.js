@@ -1,7 +1,8 @@
 // Tela do histórico: estatísticas, dicas e tudo o que passou pela lista.
-import { el, button } from "./tela.js?v=3";
-import { RESULTS, resultOf, delayOf, isOverdue, formatDelay, formatDue, formatMoment } from "./prazos.js?v=3";
-import { PERIODS, analyze, whenOf } from "./estatisticas.js?v=3";
+import { el, button } from "./tela.js?v=4";
+import { RESULTS, resultOf, delayOf, isOverdue, formatDelay, formatDue, formatDay, formatMoment } from "./prazos.js?v=4";
+import { goalName } from "./dados.js?v=4";
+import { PERIODS, analyze, goalActivity, whenOf } from "./estatisticas.js?v=4";
 
 const KINDS = [
   { id: "all", label: "Tudo" },
@@ -40,6 +41,7 @@ export function renderHistory(container, state, actions) {
       choice("Tipo", "kind", KINDS, update)),
     ...pendingNotice(state, actions),
     ...(stats.entries.length ? dashboard(stats, period) : [emptyState(state)]),
+    ...longTerm(goalActivity(state, period)),
     list(state, stats, update, actions));
 
   if (focusedKey) container.querySelector(`[data-key="${CSS.escape(focusedKey)}"]`)?.focus();
@@ -175,6 +177,26 @@ function breakdown(stats) {
     }))) : [el("p", "muted", "Aparece quando houver itens com prazo.")]));
 }
 
+/* ---------- Longo prazo ---------- */
+
+function longTerm({ total, linked, share, goals }) {
+  if (!goals.length && !linked) return [];
+  const summary = !total ? "Nenhuma tarefa do dia foi concluída neste período."
+    : !linked ? "Nenhuma tarefa concluída neste período veio de um objetivo. Use “Fazer hoje” em um subobjetivo para levá-lo ao seu dia."
+    : `${linked} de ${plural(total, "tarefa concluída", "tarefas concluídas")} neste período ${linked === 1 ? "veio" : "vieram"} de objetivos (${share}%).`;
+  return [el("section", "card long-term", el("h3", "", "Seu dia e o longo prazo"), el("p", "", summary),
+    ...goals.map(goal => el("div", "goal-row",
+      el("div", "goal-row-name", goal.text.trim() || "Objetivo sem nome"),
+      el("div", goal.stalled ? "goal-row-state stalled" : "goal-row-state", goalState(goal)),
+      el("div", "goal-row-value", el("strong", "", `${goal.percent}%`), ` · ${plural(goal.tasks, "tarefa", "tarefas")}`))))];
+}
+
+function goalState({ planned, stalled, lastMove, idleDays }) {
+  if (planned) return "Tem tarefa na lista do dia";
+  if (stalled) return `Parado há ${idleDays} dias`;
+  return lastMove ? `Último avanço: ${formatDay(lastMove)}` : "Ainda sem avanço";
+}
+
 /* ---------- Lista ---------- */
 
 function list(state, stats, update, actions) {
@@ -192,16 +214,17 @@ function list(state, stats, update, actions) {
     choice("Resultado", "result", LIST_FILTERS, update));
   if (!rows.length) section.append(el("p", "muted", "Nada por aqui com esses filtros."));
   else section.append(el("div", "entry-list",
-    ...rows.slice(0, filters.limit).map(item => entryRow(item, isOpen.has(item.id), actions))));
+    ...rows.slice(0, filters.limit).map(item => entryRow(item, isOpen.has(item.id), actions, state))));
   if (rows.length > filters.limit) section.append(
     button("link-btn", `Mostrar mais (${rows.length - filters.limit})`, "", () => update({ limit: filters.limit + PAGE })));
   return section;
 }
 
-function entryRow(item, open, actions) {
+function entryRow(item, open, actions, state) {
   const result = open ? "open" : resultOf(item);
   const withTime = item.kind === "task";
   const details = [item.kind === "task" ? "Do dia" : "Longo prazo"];
+  if (item.link) details.push(`Objetivo: ${goalName(state, item.link)}`);
   if (item.due) details.push(`Prazo: ${formatDue(item.due)}`);
   if (!open && item.doneAt) details.push(`Finalizada: ${formatMoment(item.doneAt, withTime)}`);
   if (result === "late") details.push(`Atraso: ${formatDelay(delayOf(item))}`);

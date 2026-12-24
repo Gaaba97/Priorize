@@ -1,5 +1,6 @@
 // Contas do histórico. Não depende da tela nem do Firebase.
-import { resultOf, delayOf, deadline, hasTime, toDate, formatDelay } from "./prazos.js?v=3";
+import { progress, openTaskOf, filledSubs, isBlank } from "./dados.js?v=4";
+import { resultOf, delayOf, deadline, hasTime, daysBetween, formatDelay } from "./prazos.js?v=4";
 
 export const PERIODS = [
   { id: "7", label: "7 dias", days: 7, step: 1 },
@@ -104,6 +105,32 @@ export function analyze(history, { period, kind = "all" }, now = Date.now()) {
     byLoad: group(daily, ["Até 5 tarefas", "6 ou mais"], e => (perDay.get(e.due.slice(0, 10)) <= 5 ? 0 : 1))
   };
   return { ...stats, tips: tips(stats) };
+}
+
+/* ---------- Longo prazo ---------- */
+
+export const STALLED_DAYS = 7;
+
+// Quanto do que foi concluído no período veio de objetivos, e como anda cada um.
+export function goalActivity(state, period, now = Date.now()) {
+  const done = state.history.filter(e => e.kind === "task" && e.doneAt != null);
+  const recent = inPeriod(done, period, now);
+  const goals = state.goals.filter(g => !isBlank(g) || filledSubs(g).length).map(goal => {
+    const steps = done.filter(e => e.link?.goalId === goal.id);
+    const moves = [...goal.subs.filter(s => s.done && s.doneAt), ...steps].map(i => i.doneAt);
+    const lastMove = moves.length ? Math.max(...moves) : null;
+    const since = lastMove ?? goal.createdAt;
+    const idleDays = since == null ? null : Math.max(0, daysBetween(since, now));
+    const planned = goal.subs.some(s => openTaskOf(state, s.id));
+    return {
+      id: goal.id, text: goal.text, percent: progress(goal).percent,
+      tasks: inPeriod(steps, period, now).length, lastMove, idleDays, planned,
+      stalled: !planned && idleDays != null && idleDays >= STALLED_DAYS
+    };
+  });
+  const linked = recent.filter(e => e.link).length;
+  return { total: recent.length, linked, goals,
+    share: recent.length ? Math.round(linked / recent.length * 100) : null };
 }
 
 /* ---------- Dicas ---------- */
