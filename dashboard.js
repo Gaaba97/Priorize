@@ -4,10 +4,10 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.0/firebas
 import { getAuth, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-auth.js";
 import { getFirestore, doc, onSnapshot, runTransaction } from "https://www.gstatic.com/firebasejs/11.6.0/firebase-firestore.js";
 import { newId, isBlank, progress, weights, parse, serialize, merge, toEntry, fromEntry,
-  openTaskOf, goalName, setSubDone, completeLinked, reopenLinked } from "./dados.js?v=4";
-import { deadline, isOverdue, nextTime, toDate, toDateTime, dueHint } from "./prazos.js?v=4";
-import { el, button } from "./tela.js?v=4";
-import { renderHistory } from "./historico.js?v=4";
+  openTaskOf, goalName, setSubDone, completeLinked, reopenLinked } from "./dados.js?v=5";
+import { deadline, isOverdue, nextTime, toDate, toDateTime, dueHint } from "./prazos.js?v=5";
+import { el, button } from "./tela.js?v=5";
+import { renderHistory } from "./historico.js?v=5";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBll8nZcmuncKUN7xiK2Ku7Xv7gR7z4HwY",

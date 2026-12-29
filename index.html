@@ -3,8 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <title>Priorize - Login</title>
-  <link rel="icon" href="favicon.ico" type="image/x-icon">
-  <link rel="shortcut icon" href="favicon.ico" type="image/x-icon">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="Favicon.ico" type="image/x-icon">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#667eea">
 
   <style>
     html, body {
@@ -82,6 +84,21 @@
       object-fit: contain;
     }
 
+    .install-btn {
+      margin-top: 16px;
+      padding: 8px 12px;
+      border: none;
+      background: none;
+      color: #764ba2;
+      font: inherit;
+      font-size: 15px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+
+    .install-btn:hover { text-decoration: underline; }
+    .install-btn[hidden] { display: none; }
+
     #errorMessage {
       color: red;
       font-size: 14px;
@@ -131,10 +148,12 @@
     <img src="google.png" alt="Google" class="google-icon">
     Entrar com Google
   </button>
+  <button id="installBtn" class="install-btn" type="button" hidden>Instalar o app neste aparelho</button>
   <div id="errorMessage"></div>
   <div id="userInfo" class="user-info" style="display: none;"></div>
 </div>
 
+<script src="app.js?v=5"></script>
 <script>
   const canvas = document.getElementById('matrixCanvas');
   const ctx = canvas.getContext('2d');

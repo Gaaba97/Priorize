@@ -1,8 +1,8 @@
 // Tela do histórico: estatísticas, dicas e tudo o que passou pela lista.
-import { el, button } from "./tela.js?v=4";
-import { RESULTS, resultOf, delayOf, isOverdue, formatDelay, formatDue, formatDay, formatMoment } from "./prazos.js?v=4";
-import { goalName } from "./dados.js?v=4";
-import { PERIODS, analyze, goalActivity, whenOf } from "./estatisticas.js?v=4";
+import { el, button } from "./tela.js?v=5";
+import { RESULTS, resultOf, delayOf, isOverdue, formatDelay, formatDue, formatDay, formatMoment } from "./prazos.js?v=5";
+import { goalName } from "./dados.js?v=5";
+import { PERIODS, analyze, goalActivity, whenOf } from "./estatisticas.js?v=5";
 
 const KINDS = [
   { id: "all", label: "Tudo" },

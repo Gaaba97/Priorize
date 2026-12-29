@@ -1,6 +1,6 @@
 // Contas do histórico. Não depende da tela nem do Firebase.
-import { progress, openTaskOf, filledSubs, isBlank } from "./dados.js?v=4";
-import { resultOf, delayOf, deadline, hasTime, daysBetween, formatDelay } from "./prazos.js?v=4";
+import { progress, openTaskOf, filledSubs, isBlank } from "./dados.js?v=5";
+import { resultOf, delayOf, deadline, hasTime, daysBetween, formatDelay } from "./prazos.js?v=5";
 
 export const PERIODS = [
   { id: "7", label: "7 dias", days: 7, step: 1 },
